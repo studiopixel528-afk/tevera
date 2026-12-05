@@ -225,6 +225,7 @@ socket.on('message', (data) => {
     const peer = String(data.peer || '').toLowerCase();
     if (!me || !peer) return;
     markMessaged(me, peer);
+    markMessaged(peer, me); // принимаем чат с обеих сторон
     socket.emit('history-delivery', [{ peer: peer, messages: messagesWith(me, peer) }]);
     sendTo(peer, 'chat-accepted', { by: me });
   });
