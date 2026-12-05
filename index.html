@@ -365,7 +365,7 @@
         item.innerHTML = '<span>@' + r.sender + '</span>';
         const btn = document.createElement('button');
         btn.textContent = 'Открыть чат';
-        btn.onclick = () => { createChat(r.sender, 'group'); showView('chats'); };
+        btn.onclick = () => { acceptContact(r.sender); showView('chats'); };
         item.appendChild(btn);
         requestsList.appendChild(item);
       });
@@ -414,6 +414,18 @@
       clearNewFor(name);
       chatsView.style.display = 'block';
       newChatsPanel.style.display = 'none';
+      renderChats();
+    }
+    function acceptContact(name) {
+      const low = String(name || '').toLowerCase();
+      pendingRequests = pendingRequests.filter((r) => r.sender.toLowerCase() !== low);
+      renderRequests();
+      let chat = chats.find((c) => peerName(c).toLowerCase() === low);
+      if (!chat) chat = createChat(name, 'group');
+      if (socket) socket.emit('accept-request', { peer: name });
+      openChat(chat);
+      clearNewFor(name);
+      chatsView.style.display = 'block';
       renderChats();
     }
     newMsgBtn.onclick = () => {
@@ -526,6 +538,43 @@
         }
         if (target === currentChat) renderMessages();
         else markNew(data.from);
+      });
+      socket.on('request-new', (data) => {
+        // Входящий запрос: помещаем в список запросов, не создаём открытый чат
+        if (String(data.from || '').toLowerCase() === myName.toLowerCase()) return;
+        if (!pendingRequests.some((r) => r.sender.toLowerCase() === String(data.from).toLowerCase())) {
+          pendingRequests.push({ sender: data.from });
+        }
+        renderRequests();
+      });
+      socket.on('chat-accepted', (data) => {
+        // Собеседник принял чат: если открыт чат с ним и он был запросом — отмечаем
+        const p = String(data.by || '');
+        const pre = chats.find((c) => peerName(c).toLowerCase() === p.toLowerCase());
+        if (!pre) return;
+        pendingRequests = pendingRequests.filter((r) => r.sender.toLowerCase() !== p.toLowerCase());
+        renderRequests();
+      });
+      socket.on('history-delivery', (groups) => {
+        (groups || []).forEach((h) => {
+          const peer = h.peer;
+          let chat = chats.find((c) => peerName(c).toLowerCase() === String(peer).toLowerCase());
+          if (!chat) chat = createChat(peer, 'group');
+          (h.messages || []).forEach((m) => {
+            if (chat.messages.some((x) => x.t === m.t)) return;
+            if (m.file) {
+              let url = m.file; try { const b = new Uint8Array(m.file); const bl = new Blob([b], { type: m.fileMime || 'application/octet-stream' }); url = URL.createObjectURL(bl); } catch(e) { url = m.file; }
+              chat.messages.push({ type: 'file', url: url, fileName: m.fileName || 'файл', fileMime: m.fileMime || '', isImage: /^image\//.test(m.fileMime || ''), own: String(m.from).toLowerCase() === myName.toLowerCase(), sender: m.from, t: m.t });
+            } else if (m.audio) {
+              let url = m.audio; try { const b = new Uint8Array(m.audio); const bl = new Blob([b], { type: m.audioMime || 'audio/webm' }); url = URL.createObjectURL(bl); } catch(e) { url = m.audio; }
+              chat.messages.push({ type: 'audio', url: url, own: String(m.from).toLowerCase() === myName.toLowerCase(), sender: m.from, t: m.t });
+            } else {
+              chat.messages.push({ type: 'text', text: m.text || '', own: String(m.from).toLowerCase() === myName.toLowerCase(), sender: m.from, reply: m.reply || '', replyTo: m.replyTo || '', t: m.t });
+            }
+          });
+          if (chat === currentChat) renderMessages();
+        });
+        renderChats();
       });
       socket.on('typing', (data) => {
         if (currentChat && peerName(currentChat).toLowerCase() === String(data.from).toLowerCase()) {
@@ -791,7 +840,10 @@
         if (socket) socket.emit('group-message', Object.assign({ groupId: currentChat.id, from: myName, text: t }, replyPayload));
       } else {
         const peer = peerName(currentChat);
-        if (socket && peer) socket.emit('message', Object.assign({ to: peer, from: myName, text: t }, replyPayload));
+        if (socket && peer) {
+          if (socket) socket.emit('accept-request', { peer: peer });
+          socket.emit('message', Object.assign({ to: peer, from: myName, text: t }, replyPayload));
+        }
       }
       appendText(t, true, myName);
       currentChat.messages.push(Object.assign({ type: 'text', text: t, own: true, sender: myName }, replyPayload));

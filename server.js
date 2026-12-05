@@ -18,6 +18,31 @@ const ALL_USERS_FILE = path.join(__dirname, 'users.json');
 const AVATARS_FILE = path.join(__dirname, 'avatars.json');
 const GROUPS_FILE = path.join(__dirname, 'groups.json');
 const PHONES_FILE = path.join(__dirname, 'phones.json');
+const MESSAGES_FILE = path.join(__dirname, 'messages.json');
+const CONTACTS_FILE = path.join(__dirname, 'contacts.json');
+
+let allMessages = {};
+let hasMessaged = {};
+function loadMessages() { try { return JSON.parse(fs.readFileSync(MESSAGES_FILE, 'utf8')); } catch (e) { return {}; } }
+function saveMessages() { try { fs.writeFileSync(MESSAGES_FILE, JSON.stringify(allMessages)); } catch (e) {} }
+function loadContacts() { try { return JSON.parse(fs.readFileSync(CONTACTS_FILE, 'utf8')); } catch (e) { return {}; } }
+function saveContacts() { try { fs.writeFileSync(CONTACTS_FILE, JSON.stringify(hasMessaged)); } catch (e) {} }
+allMessages = loadMessages();
+hasMessaged = loadContacts();
+
+function msgKey(a, b) { return String(a).toLowerCase() + '>' + String(b).toLowerCase(); }
+function markMessaged(from, to) {
+  const f = String(from).toLowerCase(), t = String(to).toLowerCase();
+  if (!hasMessaged[f]) hasMessaged[f] = {};
+  hasMessaged[f][t] = true;
+  saveContacts();
+}
+function messagesWith(a, b) {
+  const ab = allMessages[msgKey(a, b)] || [];
+  const ba = allMessages[msgKey(b, a)] || [];
+  return ab.map((m) => Object.assign({}, m)).concat(ba.map((m) => Object.assign({}, m)))
+    .sort((x, y) => (x.t || 0) - (y.t || 0));
+}
 
 function loadPhones() { try { return JSON.parse(fs.readFileSync(PHONES_FILE, 'utf8')); } catch (e) { return {}; } }
 function savePhones() { try { fs.writeFileSync(PHONES_FILE, JSON.stringify(phones)); } catch (e) {} }
@@ -81,7 +106,7 @@ io.on('connection', (socket) => {
     console.log('РџРѕРґРєР»СЋС‡РёР»СЃСЏ:', username);
   });
 
-  socket.on('register', (username) => {
+socket.on('register', (username) => {
     const key = (username || '').toLowerCase();
     if (socket.username) delete online[socket.username];
     online[key] = socket.id;
@@ -89,6 +114,10 @@ io.on('connection', (socket) => {
     socket.emit('my-avatar', avatars[key] || null);
     socket.emit('groups-list', groupFor(key));
     io.emit('user-list', { users: registeredUsers, avatars: avatars, phones: phones });
+    // Отдать историю чатов после входа
+    const hist = [];
+    Object.keys(allMessages).forEach((k) => { if (k.includes('>' + key)) { const parts = k.split('>'); const peer = parts[0] === key ? parts[1] : parts[0]; hist.push({ peer: peer, messages: messagesWith(key, peer) }); } });
+    socket.emit('history-delivery', hist);
   });
 
   // РЎРѕР·РґР°РЅРёРµ РіСЂСѓРїРїС‹/РєР°РЅР°Р»Р°
@@ -148,12 +177,13 @@ socket.on('set-avatar', (data) => {
   });
 
 socket.on('message', (data) => {
+    const from = String(data.from || '');
+    const to = String(data.to || '');
+    if (!from || !to) return;
     const hasAudio = data.audio !== undefined && data.audio !== null && data.audio !== '';
     const hasFile = data.file !== undefined && data.file !== null && data.file !== '';
-    const byteLen = hasAudio ? (data.audio.byteLength !== undefined ? data.audio.byteLength : data.audio.length) : (hasFile ? (data.file.byteLength !== undefined ? data.file.byteLength : data.file.length) : 'нет');
-    console.log(`[message] to=${data.to} from=${data.from} audio=${hasAudio} file=${hasFile} size=${byteLen}`);
-    sendTo(data.to, 'message', {
-      from: data.from,
+    const msg = {
+      from: from,
       text: data.text || '',
       audio: hasAudio ? data.audio : null,
       audioMime: data.audioMime || null,
@@ -161,18 +191,42 @@ socket.on('message', (data) => {
       fileName: data.fileName || null,
       fileMime: data.fileMime || null,
       reply: data.reply || '',
-      replyTo: data.replyTo || ''
-    });
+      replyTo: data.replyTo || '',
+      t: Date.now()
+    };
+    // Храним в файле пары "отправитель > получатель"
+    const k = msgKey(from, to);
+    if (!allMessages[k]) allMessages[k] = [];
+    allMessages[k].push({ text: msg.text, audio: data.audio, audioMime: data.audioMime, file: data.file, fileName: data.fileName, fileMime: data.fileMime, reply: data.reply, replyTo: data.replyTo, t: msg.t });
+    saveMessages();
+    markMessaged(from, to); // отправитель писал получателю
+    // Определяем "принят ли чат": получатель ранее писал отправителю?
+    const accepted = !!(hasMessaged[to.toLowerCase()] && hasMessaged[to.toLowerCase()][from.toLowerCase()]);
+    console.log(`[message] to=${to} from=${from} audio=${hasAudio} file=${hasFile} size=${msg.text.length} accepted=${accepted}`);
+    if (accepted) {
+      sendTo(to, 'message', msg);
+    } else {
+      // Это запрос: доставляем только если получатель онлайн
+      sendTo(to, 'request-new', msg);
+    }
   });
 
   // Индикатор «печатает»
   socket.on('typing', (data) => {
     sendTo(data.to, 'typing', { from: data.from });
   });
-
-  // Подтверждение прочтения
   socket.on('read-receipt', (data) => {
     sendTo(data.to, 'read-receipt', { from: data.from });
+  });
+
+  // Собеседник открыл/ответил на запрос: помечаем чат принятым и доставляем историю
+  socket.on('accept-request', (data) => {
+    const me = (socket.username || '').toLowerCase();
+    const peer = String(data.peer || '').toLowerCase();
+    if (!me || !peer) return;
+    markMessaged(me, peer);
+    socket.emit('history-delivery', [{ peer: peer, messages: messagesWith(me, peer) }]);
+    sendTo(peer, 'chat-accepted', { by: me });
   });
 
   // Редактирование сообщения
