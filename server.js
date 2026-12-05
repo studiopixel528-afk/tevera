@@ -147,11 +147,37 @@ socket.on('set-avatar', (data) => {
     io.emit('user-list', { users: registeredUsers, avatars: avatars, phones: phones });
   });
 
-  socket.on('message', (data) => {
+socket.on('message', (data) => {
     const hasAudio = data.audio !== undefined && data.audio !== null && data.audio !== '';
-    const byteLen = hasAudio ? (data.audio.byteLength !== undefined ? data.audio.byteLength : data.audio.length) : 'РЅРµС‚';
-    console.log(`[message] to=${data.to} from=${data.from} audio=${hasAudio} size=${byteLen}`);
-    sendTo(data.to, 'message', { from: data.from, text: data.text || '', audio: hasAudio ? data.audio : null, audioMime: data.audioMime || null });
+    const hasFile = data.file !== undefined && data.file !== null && data.file !== '';
+    const byteLen = hasAudio ? (data.audio.byteLength !== undefined ? data.audio.byteLength : data.audio.length) : (hasFile ? (data.file.byteLength !== undefined ? data.file.byteLength : data.file.length) : 'нет');
+    console.log(`[message] to=${data.to} from=${data.from} audio=${hasAudio} file=${hasFile} size=${byteLen}`);
+    sendTo(data.to, 'message', {
+      from: data.from,
+      text: data.text || '',
+      audio: hasAudio ? data.audio : null,
+      audioMime: data.audioMime || null,
+      file: hasFile ? data.file : null,
+      fileName: data.fileName || null,
+      fileMime: data.fileMime || null,
+      reply: data.reply || '',
+      replyTo: data.replyTo || ''
+    });
+  });
+
+  // Индикатор «печатает»
+  socket.on('typing', (data) => {
+    sendTo(data.to, 'typing', { from: data.from });
+  });
+
+  // Подтверждение прочтения
+  socket.on('read-receipt', (data) => {
+    sendTo(data.to, 'read-receipt', { from: data.from });
+  });
+
+  // Редактирование сообщения
+  socket.on('edit-message', (data) => {
+    sendTo(data.to, 'edit-message', { from: data.from, text: String(data.text || '') });
   });
 
   // РЎРѕРѕР±С‰РµРЅРёРµ РІ РіСЂСѓРїРїСѓ/РєР°РЅР°Р» вЂ” СЂР°СЃСЃС‹Р»Р°РµС‚СЃСЏ РІСЃРµРј СѓС‡Р°СЃС‚РЅРёРєР°Рј
@@ -159,8 +185,12 @@ socket.on('set-avatar', (data) => {
     const gid = String(data.groupId || '');
     const group = groups.find((g) => g.id === gid);
     if (!group) return;
-    const hasAudio = data.audio !== undefined && data.audio !== null && data.audio !== '';
-    const payload = { groupId: gid, from: socket.username, text: data.text || '', audio: hasAudio ? data.audio : null, audioMime: data.audioMime || null };
+const hasAudio = data.audio !== undefined && data.audio !== null && data.audio !== '';
+    const hasFile = data.file !== undefined && data.file !== null && data.file !== '';
+    const payload = { groupId: gid, from: socket.username, text: data.text || '',
+      audio: hasAudio ? data.audio : null, audioMime: data.audioMime || null,
+      file: hasFile ? data.file : null, fileName: data.fileName || null, fileMime: data.fileMime || null,
+      reply: data.reply || '', replyTo: data.replyTo || '' };
     group.members.forEach((m) => {
       const idSocket = online[m];
       if (idSocket) io.to(idSocket).emit('group-message', payload);

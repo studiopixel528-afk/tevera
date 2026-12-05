@@ -160,15 +160,26 @@
 
     <div id="main">
       <div id="chat-title">
-        <span id="chat-title-text">Главный чат</span>
+        <div style="display:flex; flex-direction:column; align-items:flex-start;">
+          <span id="chat-title-text">Главный чат</span>
+          <span id="typing-indicator" style="display:none; font-size:12px; color:var(--msg-own);">печатает…</span>
+        </div>
         <button id="call-btn" title="Позвонить">📞</button>
       </div>
       <div id="chat-toolbar"><button id="theme-btn">🌙 Тёмная</button></div>
       <div id="messages"></div>
       <div id="composer">
         <button id="mic-btn">🎤</button>
+        <button id="emoji-btn" title="Эмодзи">😊</button>
+        <button id="attach-btn" title="Прикрепить файл">📎</button>
+        <input id="file-input" type="file" style="display:none;">
         <input id="input" placeholder="Введите сообщение...">
         <button id="send">Отправить</button>
+      </div>
+      <div id="emoji-panel" style="display:none; border-top:1px solid var(--border); background:var(--bg); padding:6px; max-height:160px; overflow-y:auto;"></div>
+      <div id="reply-bar" style="display:none; border-top:1px solid var(--border); background:var(--bg); padding:6px 10px; font-size:13px; color:var(--muted, #888);">
+        <span id="reply-bar-text"></span>
+        <button id="reply-cancel" title="Отменить" style="margin-left:8px; cursor:pointer;">✕</button>
       </div>
     </div>
   </div>
@@ -190,10 +201,16 @@
     const messages = document.getElementById('messages');
     const input = document.getElementById('input');
     const send = document.getElementById('send');
+    const emojiBtn = document.getElementById('emoji-btn');
+    const emojiPanel = document.getElementById('emoji-panel');
+    const replyBar = document.getElementById('reply-bar');
+    const replyBarText = document.getElementById('reply-bar-text');
+    const replyCancel = document.getElementById('reply-cancel');
     const themeBtn = document.getElementById('theme-btn');
     const micBtn = document.getElementById('mic-btn');
     const chatList = document.getElementById('chat-list');
     const chatTitleText = document.getElementById('chat-title-text');
+    const typingIndicator = document.getElementById('typing-indicator');
     const callBtn = document.getElementById('call-btn');
     const addBtn = document.getElementById('add-btn');
     const newChatBox = document.getElementById('new-chat-box');
@@ -235,6 +252,7 @@
     let allUsers = [];
     try { allUsers = JSON.parse(localStorage.getItem(lsUsersKey)) || []; } catch (e) { allUsers = []; }
     let myName = '';
+    let pendingReply = null;
     const chats = [];
     let currentChat = null;
     let selectedType = 'group';
@@ -448,6 +466,7 @@
     function openChat(chat) {
       currentChat = chat;
       chatTitleText.textContent = chat.name;
+      typingIndicator.style.display = 'none';
       const peer = peerName(chat);
       clearNewFor(peer);
       renderChats();
@@ -458,7 +477,8 @@
       if (!currentChat) return;
       currentChat.messages.forEach((m) => {
         if (m.type === 'audio') appendAudio(m.url, m.own, m.sender);
-        else appendText(m.text, m.own, m.sender);
+        else if (m.type === 'file') appendFile(m.url, m.fileName, m.fileMime, m.isImage, m.own, m.sender);
+        else appendText(m.text, m.own, m.sender, m.reply, m.replyTo);
       });
       messages.scrollTop = messages.scrollHeight;
     }
@@ -479,7 +499,19 @@
             pendingRequests.push({ sender: data.from });
           }
         }
-        if (data.audio !== undefined && data.audio !== null && data.audio !== '') {
+        if (data.file !== undefined && data.file !== null && data.file !== '') {
+          let url = data.file;
+          try {
+            const bytes = new Uint8Array(data.file);
+            const blob = new Blob([bytes], { type: data.fileMime || 'application/octet-stream' });
+            url = URL.createObjectURL(blob);
+          } catch (e) {
+            url = typeof data.file === 'string' ? data.file : url;
+          }
+          const isImage = /^image\//.test(data.fileMime || '');
+          target.messages.push({ type: 'file', url: url, fileName: data.fileName || 'файл', fileMime: data.fileMime || '', isImage: isImage, own: false, sender: data.from });
+        }
+        else if (data.audio !== undefined && data.audio !== null && data.audio !== '') {
           let url = data.audio;
           try {
             const bytes = new Uint8Array(data.audio);
@@ -490,10 +522,30 @@
           }
           target.messages.push({ type: 'audio', url: url, own: false, sender: data.from });
         } else {
-          target.messages.push({ type: 'text', text: data.text || '', own: false, sender: data.from });
+          target.messages.push({ type: 'text', text: data.text || '', own: false, sender: data.from, reply: data.reply || '', replyTo: data.replyTo || '' });
         }
         if (target === currentChat) renderMessages();
         else markNew(data.from);
+      });
+      socket.on('typing', (data) => {
+        if (currentChat && peerName(currentChat).toLowerCase() === String(data.from).toLowerCase()) {
+          typingIndicator.style.display = 'inline';
+          clearTimeout(typingIndicator._t);
+          typingIndicator._t = setTimeout(() => { typingIndicator.style.display = 'none'; }, 3000);
+        }
+      });
+      socket.on('read-receipt', () => { /* для расширения */ });
+      socket.on('edit-message', (data) => {
+        const target = chats.find((c) => peerName(c).toLowerCase() === String(data.from).toLowerCase());
+        if (!target) return;
+        for (let i = target.messages.length - 1; i >= 0; i--) {
+          const m = target.messages[i];
+          if (m.type === 'text' && String(m.sender || '').toLowerCase() === String(data.from).toLowerCase()) {
+            m.text = data.text || '';
+            break;
+          }
+        }
+        if (target === currentChat) renderMessages();
       });
       socket.on('incoming-call', (data) => { currentPeer = data.from; caller = false; callAnswer.style.display = 'flex'; callEnd.innerHTML = '📞'; callStatus.textContent = 'Входящий звонок от @' + data.from; callPanel.style.display = 'flex'; });
       socket.on('call-offer', (data) => { currentPeer = data.from; answerOffer(data.offer); });
@@ -519,7 +571,17 @@
         if (!chat) { addServerGroup({ id: data.groupId, type: 'group', name: 'Группа', owner: '', members: [data.from] }); }
         const target = chats.find((c) => c.id === data.groupId);
         if (!target) return;
-        if (data.audio !== undefined && data.audio !== null && data.audio !== '') {
+        if (data.file !== undefined && data.file !== null && data.file !== '') {
+          let url = data.file;
+          try {
+            const bytes = new Uint8Array(data.file);
+            const blob = new Blob([bytes], { type: data.fileMime || 'application/octet-stream' });
+            url = URL.createObjectURL(blob);
+          } catch (e) { url = typeof data.file === 'string' ? data.file : url; }
+          const isImage = /^image\//.test(data.fileMime || '');
+          target.messages.push({ type: 'file', url: url, fileName: data.fileName || 'файл', fileMime: data.fileMime || '', isImage: isImage, own: data.from.toLowerCase() === myName.toLowerCase(), sender: data.from });
+        }
+        else if (data.audio !== undefined && data.audio !== null && data.audio !== '') {
           let url = data.audio;
           try {
             const bytes = new Uint8Array(data.audio);
@@ -528,7 +590,7 @@
           } catch (e) { url = typeof data.audio === 'string' ? data.audio : url; }
           target.messages.push({ type: 'audio', url: url, own: data.from.toLowerCase() === myName.toLowerCase(), sender: data.from });
         } else {
-          target.messages.push({ type: 'text', text: data.text || '', own: data.from.toLowerCase() === myName.toLowerCase(), sender: data.from });
+          target.messages.push({ type: 'text', text: data.text || '', own: data.from.toLowerCase() === myName.toLowerCase(), sender: data.from, reply: data.reply || '', replyTo: data.replyTo || '' });
         }
         if (target === currentChat) renderMessages();
       });
@@ -612,9 +674,16 @@
       return userAvatars[String(sender || '').toLowerCase()] || myDefaultAvatar;
     }
 
-    function appendText(text, own, sender) {
+    function appendText(text, own, sender, reply, replyTo) {
       const wrap = document.createElement('div');
       wrap.className = 'msg-wrap' + (own ? ' own' : '');
+      if (reply) {
+        const rb = document.createElement('div');
+        rb.className = 'reply-ref';
+        rb.style.cssText = 'border-left:3px solid #888; padding-left:6px; margin:2px 0 4px; font-size:12px; color:var(--muted, #888);';
+        rb.textContent = 'Ответ на ' + (replyTo || '') + ': ' + reply;
+        wrap.appendChild(rb);
+      }
       if (!own) {
         const head = document.createElement('div');
         head.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:2px;';
@@ -626,7 +695,30 @@
       const d = document.createElement('div'); d.className = 'msg'; d.textContent = text;
       const del = document.createElement('button'); del.className = 'del-btn'; del.textContent = 'Удалить';
       del.onclick = () => wrap.remove();
-      wrap.appendChild(d); wrap.appendChild(del); attachHoldToDelete(wrap);
+      const replyBtn = document.createElement('button'); replyBtn.className = 'del-btn'; replyBtn.textContent = '↩️';
+      replyBtn.title = 'Ответить';
+      replyBtn.onclick = () => {
+        pendingReply = { sender: own ? 'Вы' : ('@' + (sender || '')), text: text };
+        showReplyBar();
+      };
+      wrap.appendChild(d); wrap.appendChild(replyBtn);
+      if (own) {
+        const ed = document.createElement('button'); ed.className = 'del-btn'; ed.textContent = '✏️';
+        ed.title = 'Изменить';
+        ed.onclick = () => {
+          const newTxt = prompt('Изменить сообщение:', text);
+          if (newTxt === null) return;
+          const trimmed = newTxt.trim();
+          if (!trimmed) return;
+          d.textContent = trimmed;
+          const peer = currentChat && (currentChat.type === 'group' || currentChat.type === 'channel') ? null : peerName(currentChat);
+          if (socket && peer && !(currentChat.type === 'group' || currentChat.type === 'channel')) socket.emit('edit-message', { to: peer, from: myName, text: trimmed });
+          const lastOwn = [...currentChat.messages].reverse().find((m) => m.own && m.type === 'text' && m.text === text);
+          if (lastOwn) lastOwn.text = trimmed;
+        };
+        wrap.appendChild(ed);
+      }
+      wrap.appendChild(del); attachHoldToDelete(wrap);
       messages.appendChild(wrap); messages.scrollTop = messages.scrollHeight;
     }
     function appendAudio(url, own, sender) {
@@ -648,6 +740,30 @@
       wrap.appendChild(play); wrap.appendChild(del); attachHoldToDelete(wrap);
       messages.appendChild(wrap); messages.scrollTop = messages.scrollHeight;
     }
+    function appendFile(url, fileName, fileMime, isImage, own, sender) {
+      const wrap = document.createElement('div');
+      wrap.className = 'msg-wrap' + (own ? ' own' : '');
+      if (!own) {
+        const head = document.createElement('div');
+        head.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:2px;';
+        const av = document.createElement('img'); av.className = 'avatar'; av.style.width='24px'; av.style.height='24px'; av.src = senderAvatar(sender);
+        const s = document.createElement('span'); s.className = 'msg-sender'; s.textContent = '@' + sender;
+        head.appendChild(av); head.appendChild(s);
+        wrap.appendChild(head);
+      }
+      const body = document.createElement('div'); body.className = 'msg';
+      if (isImage) {
+        const img = document.createElement('img'); img.src = url; img.style.cssText = 'max-width:220px;max-height:220px;border-radius:8px;display:block;';
+        body.appendChild(img);
+      } else {
+        const a = document.createElement('a'); a.href = url; a.download = fileName || 'файл'; a.textContent = '📄 ' + (fileName || 'файл');
+        body.appendChild(a);
+      }
+      const del = document.createElement('button'); del.className = 'del-btn'; del.textContent = 'Удалить';
+      del.onclick = () => wrap.remove();
+      wrap.appendChild(body); wrap.appendChild(del); attachHoldToDelete(wrap);
+      messages.appendChild(wrap); messages.scrollTop = messages.scrollHeight;
+    }
     let pressTimer = null;
     function attachHoldToDelete(wrap) {
       wrap.addEventListener('mousedown', (e) => { if (e.button !== 0) return; clearTimeout(pressTimer); pressTimer = setTimeout(() => wrap.classList.add('selected'), 600); });
@@ -658,19 +774,29 @@
       if (!e.target.closest('.msg-wrap') && e.button === 0) { clearTimeout(pressTimer); document.querySelectorAll('.msg-wrap.selected').forEach((w) => w.classList.remove('selected')); }
     });
 
+    function showReplyBar() {
+      if (!pendingReply) return;
+      replyBarText.textContent = (pendingReply.sender || '') + ': ' + (pendingReply.text || '');
+      replyBar.style.display = 'flex';
+    }
+    function hideReplyBar() { pendingReply = null; replyBar.style.display = 'none'; }
+    replyCancel.addEventListener('click', hideReplyBar);
+
     function sendMsg() {
       const t = input.value.trim();
       if (!t || !currentChat) return;
       const isGroup = currentChat.type === 'group' || currentChat.type === 'channel';
+      const replyPayload = pendingReply ? { reply: pendingReply.text || '', replyTo: pendingReply.sender || '' } : {};
       if (isGroup) {
-        if (socket) socket.emit('group-message', { groupId: currentChat.id, from: myName, text: t });
+        if (socket) socket.emit('group-message', Object.assign({ groupId: currentChat.id, from: myName, text: t }, replyPayload));
       } else {
         const peer = peerName(currentChat);
-        if (socket && peer) socket.emit('message', { to: peer, from: myName, text: t });
+        if (socket && peer) socket.emit('message', Object.assign({ to: peer, from: myName, text: t }, replyPayload));
       }
-      appendText(t, true);
-      currentChat.messages.push({ type: 'text', text: t, own: true, sender: myName });
+      appendText(t, true, myName);
+      currentChat.messages.push(Object.assign({ type: 'text', text: t, own: true, sender: myName }, replyPayload));
       input.value = '';
+      hideReplyBar();
     }
     function sendAll() {
       if (!currentChat) return;
@@ -696,6 +822,47 @@
     }
     send.addEventListener('click', sendAll);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendMsg(); });
+
+    const EMOJI_SET = ['😀','😁','😂','🤣','😊','😍','😘','😎','🤩','😢','😭','😡','🤯','😴','🥳','🤔','👍','👎','👏','🙏','💪','🤝','❤️','💔','🔥','✨','🎉','🎂','⚽','🏀','🎮','☕','🍕','🍺','🌹','😉'];
+    emojiBtn.addEventListener('click', (e) => { e.stopPropagation(); emojiPanel.style.display = emojiPanel.style.display === 'none' ? 'block' : 'none'; });
+    document.addEventListener('click', (e) => { if (!e.target.closest('#composer')) emojiPanel.style.display = 'none'; });
+    EMOJI_SET.forEach((em) => {
+      const b = document.createElement('button');
+      b.textContent = em;
+      b.style.cssText = 'font-size:20px; background:none; border:none; cursor:pointer; padding:4px;';
+      b.addEventListener('click', () => { input.value += em; input.focus(); });
+      emojiPanel.appendChild(b);
+    });
+
+    const attachBtn = document.getElementById('attach-btn');
+    const fileInput = document.getElementById('file-input');
+    attachBtn.addEventListener('click', () => { if (currentChat) fileInput.click(); });
+    fileInput.addEventListener('change', () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f || !currentChat) { fileInput.value = ''; return; }
+      const isGroup = currentChat.type === 'group' || currentChat.type === 'channel';
+      f.arrayBuffer().then((buf) => {
+        const payload = { from: myName, fileName: f.name, fileMime: f.type || 'application/octet-stream', file: buf };
+        const peer = isGroup ? null : peerName(currentChat);
+        if (isGroup) socket.emit('group-message', Object.assign({ groupId: currentChat.id }, payload));
+        else if (socket && peer) socket.emit('message', Object.assign({ to: peer }, payload));
+        const url = URL.createObjectURL(f);
+        currentChat.messages.push({ type: 'file', url: url, fileName: f.name, fileMime: f.type || '', isImage: /^image\//.test(f.type || ''), own: true, sender: myName });
+        if (currentChat) renderMessages();
+      });
+      fileInput.value = '';
+    });
+    input.addEventListener('input', () => {
+      if (!socket || !currentChat || !input.value.trim()) return;
+      if (currentChat.type === 'group' || currentChat.type === 'channel') return;
+      const peer = peerName(currentChat);
+      if (!peer) return;
+      socket.emit('typing', { to: peer, from: myName });
+      clearTimeout(input._typingTm);
+      input._typingTm = setTimeout(() => {
+        socket.emit('typing', { to: peer, from: myName, stop: true });
+      }, 3000);
+    });
 
     function fillMemberSelect() {
       memberSelect.innerHTML = '';
