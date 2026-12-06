@@ -555,6 +555,14 @@
         pendingRequests = pendingRequests.filter((r) => r.sender.toLowerCase() !== p.toLowerCase());
         renderRequests();
       });
+      socket.on('requests-delivery', (reqs) => {
+        (reqs || []).forEach((r) => {
+          if (!pendingRequests.some((x) => x.sender.toLowerCase() === String(r.sender).toLowerCase())) {
+            pendingRequests.push({ sender: r.sender });
+          }
+        });
+        renderRequests();
+      });
       socket.on('history-delivery', (groups) => {
         (groups || []).forEach((h) => {
           const peer = h.peer;

@@ -116,8 +116,11 @@ socket.on('register', (username) => {
     io.emit('user-list', { users: registeredUsers, avatars: avatars, phones: phones });
     // Отдать историю чатов после входа
     const hist = [];
-    Object.keys(allMessages).forEach((k) => { if (k.includes('>' + key)) { const parts = k.split('>'); const peer = parts[0] === key ? parts[1] : parts[0]; hist.push({ peer: peer, messages: messagesWith(key, peer) }); } });
+    const reqs = [];
+    const seen = {};
+    Object.keys(allMessages).forEach((k) => { if (k.includes('>' + key)) { const parts = k.split('>'); const peer = parts[0] === key ? parts[1] : parts[0]; const pl = parts[0] === key ? parts[1] : parts[0]; const low = pl.toLowerCase(); if (seen[low]) return; seen[low] = true; const myMsg = hasMessaged[key] && hasMessaged[key][low]; const theirMsg = hasMessaged[low] && hasMessaged[low][key]; const accepted = !!(myMsg && theirMsg); if (accepted) hist.push({ peer, messages: messagesWith(key, peer) }); else reqs.push({ sender: peer, messages: messagesWith(key, peer) }); } });
     socket.emit('history-delivery', hist);
+    socket.emit('requests-delivery', reqs);
   });
 
   // РЎРѕР·РґР°РЅРёРµ РіСЂСѓРїРїС‹/РєР°РЅР°Р»Р°
