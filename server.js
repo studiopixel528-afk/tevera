@@ -79,13 +79,72 @@ function saveAllUsers() {
 // Р’СЃРµ РєРѕРіРґР°-Р»РёР±Рѕ Р·Р°СЂРµРіРёСЃС‚СЂРёСЂРѕРІР°РЅРЅС‹Рµ СЋР·РµСЂРЅРµР№РјС‹ (РґР»СЏ СѓРЅРёРєР°Р»СЊРЅРѕСЃС‚Рё РЅР°РІСЃРµРіРґР°)
 let registeredUsers = loadAllUsers();
 
+const ACCOUNTS_FILE = path.join(__dirname, 'accounts.json');
+const crypto = require('crypto');
+let accounts = {};
+function loadAccounts() { try { return JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8')); } catch (e) { return {}; } }
+function saveAccounts() { try { fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(accounts)); } catch (e) {} }
+function hashPass(p) { return crypto.createHash('sha256').update(String(p || '')).digest('hex'); }
+accounts = loadAccounts();
+
 function sendTo(username, event, data) {
   const id = online[(username || '').toLowerCase()];
   if (id) io.to(id).emit(event, data);
 }
 
 io.on('connection', (socket) => {
+  // Регистрация нового аккаунта: юзернейм, имя, фамилия, пароль
+  socket.on('register-account', (data, callback) => {
+    const username = String(data.username || '').trim().replace(/^@/, '').replace(/\s+/g, ' ');
+    const name = String(data.name || '').trim();
+    const surname = String(data.surname || '').trim();
+    const password = String(data.password || '');
+    if (!username || !password) { if (callback) callback({ ok: false, error: 'empty' }); return; }
+    if (name.length > 50 || surname.length > 50) { if (callback) callback({ ok: false, error: 'len' }); return; }
+    const lower = username.toLowerCase();
+    if (accounts[lower]) { if (callback) callback({ ok: false, error: 'taken' }); return; }
+    accounts[lower] = { username: username, name: name, surname: surname, passHash: hashPass(password) };
+    saveAccounts();
+    if (!registeredUsers.some((u) => u.toLowerCase() === lower)) { registeredUsers.push(username); saveAllUsers(); }
+    // Вход сразу после регистрации
+    online[lower] = socket.id;
+    socket.username = lower;
+    socket.emit('my-avatar', avatars[lower] || null);
+    socket.emit('groups-list', groupFor(lower));
+    io.emit('user-list', { users: registeredUsers, avatars: avatars, phones: phones });
+    if (callback) callback({ ok: true, username: username, name: name, surname: surname });
+    console.log('Зарегистрирован:', username);
+  });
+
+  // Вход существующего пользователя: юзернейм + пароль
+  socket.on('login-account', (data, callback) => {
+    const username = String(data.username || '').trim().replace(/^@/, '').replace(/\s+/g, ' ');
+    const password = String(data.password || '');
+    if (!username || !password) { if (callback) callback({ ok: false, error: 'empty' }); return; }
+    const lower = username.toLowerCase();
+    const acc = accounts[lower];
+    if (online[lower] && online[lower] !== socket.id) { if (callback) callback({ ok: false, error: 'online' }); return; }
+    if (!acc || acc.passHash !== hashPass(password)) {
+      if (callback) callback({ ok: false, error: 'badcred' });
+      return;
+    }
+    online[lower] = socket.id;
+    socket.username = lower;
+    socket.emit('my-avatar', avatars[lower] || null);
+    socket.emit('groups-list', groupFor(lower));
+    io.emit('user-list', { users: registeredUsers, avatars: avatars, phones: phones });
+    if (callback) callback({ ok: true, username: acc.username, name: acc.name, surname: acc.surname });
+    console.log('Вошел:', username);
+  });
   // РџСЂРѕРІРµСЂРєР° СѓРЅРёРєР°Р»СЊРЅРѕСЃС‚Рё СЋР·РµСЂРЅРµР№РјР° РїСЂРё РІС…РѕРґРµ
+  socket.on('check-user-name', (nameRaw, callback) => {
+    const name = String(nameRaw || '').trim().replace(/^@/, '').replace(/\s+/g, ' ');
+    if (!name) { if (callback) callback({ taken: false }); return; }
+    const lower = name.toLowerCase();
+    const acc = accounts[lower];
+    if (acc) { if (callback) callback({ taken: true }); }
+    else { if (callback) callback({ taken: false }); }
+  });
   socket.on('try-register', (usernameRaw, callback) => {
     const username = (usernameRaw || '').trim().replace(/^@/, '').replace(/\s+/g, ' ');
     if (!username) { if (callback) callback({ ok: false, error: 'empty' }); return; }

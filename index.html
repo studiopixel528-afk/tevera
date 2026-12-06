@@ -14,6 +14,7 @@
     #login-box { background:var(--side); padding:30px; border-radius:12px; border:1px solid var(--border); width:320px; text-align:center; }
     #login-box h2 { margin-top:0; }
     #login-input { width:100%; padding:10px; font-size:14px; margin-bottom:10px; }
+    #login-box input { width:100%; padding:10px; font-size:14px; margin-bottom:8px; box-sizing:border-box; }
     #login-err { color:#e74c3c; font-size:12px; margin:8px 0; min-height:16px; }
     #login-btn { width:100%; padding:10px; cursor:pointer; }
 
@@ -89,15 +90,23 @@
   <div id="login-screen">
     <div id="login-box">
       <h2>Добро пожаловать</h2>
-      <p style="font-size:13px;">Придумайте свой юзернейм (например @WEST)</p>
       <input type="file" id="login-avatar-input" accept="image/*" style="display:none;">
       <div style="display:flex; justify-content:center; margin:10px 0;">
         <img id="login-avatar" onclick="document.getElementById('login-avatar-input').click()" title="Выберите аватарку" style="width:80px; height:80px; border-radius:50%; object-fit:cover; cursor:pointer; border:2px solid var(--border); background:var(--msg);">
       </div>
       <p style="font-size:12px; color:var(--text); opacity:0.7; margin:0 0 10px;">Выберите аватарку (кликните по кружку)</p>
-      <input id="login-input" placeholder="Введите юзернейм..." maxlength="30">
+      <input id="login-username" placeholder="Введите юзернейм..." maxlength="30">
+      <div id="login-pass-wrap" style="display:none;">
+        <input id="login-password" type="password" placeholder="Введите пароль..." maxlength="50">
+      </div>
+      <div id="login-reg-fields" style="display:none;">
+        <input id="login-name" placeholder="Имя" maxlength="50">
+        <input id="login-surname" placeholder="Фамилия" maxlength="50">
+        <input id="login-password-new" type="password" placeholder="Придумайте пароль..." maxlength="50">
+      </div>
       <div id="login-err"></div>
       <button id="login-btn">Войти</button>
+      <div id="login-toggle" style="margin-top:10px; font-size:11px; color:var(--text); opacity:0.7; text-decoration:underline; cursor:pointer;">Зарегистрироваться — аккаунт бесплатный</div>
     </div>
   </div>
 
@@ -218,7 +227,13 @@
     const memberSelect = document.getElementById('member-select');
     const typeButtons = document.querySelectorAll('#new-chat-type button');
     const loginScreen = document.getElementById('login-screen');
-    const loginInput = document.getElementById('login-input');
+    const loginInput = document.getElementById('login-username');
+    const loginPassWrap = document.getElementById('login-pass-wrap');
+    const loginPassword = document.getElementById('login-password');
+    const loginRegFields = document.getElementById('login-reg-fields');
+    const loginName = document.getElementById('login-name');
+    const loginSurname = document.getElementById('login-surname');
+    const loginPasswordNew = document.getElementById('login-password-new');
     const loginBtn = document.getElementById('login-btn');
     const loginErr = document.getElementById('login-err');
     const loginAvatar = document.getElementById('login-avatar');
@@ -278,53 +293,91 @@
       createChat('Главный чат', 'group');
     }
 
+    let loginMode = 'login'; // login | register
+
+    function setLoginMode(mode) {
+      loginMode = mode;
+      loginBtn.textContent = mode === 'login' ? 'Войти' : 'Зарегистрироваться';
+      loginPassWrap.style.display = mode === 'login' ? 'block' : 'none';
+      loginRegFields.style.display = mode === 'register' ? 'block' : 'none';
+      const toggle = document.getElementById('login-toggle');
+      if (toggle) toggle.textContent = mode === 'login' ? 'Зарегистрироваться — аккаунт бесплатный' : 'У меня уже есть аккаунт — Войти';
+      loginErr.textContent = '';
+    }
+    setLoginMode('login');
+    document.getElementById('login-toggle').addEventListener('click', () => {
+      setLoginMode(loginMode === 'login' ? 'register' : 'login');
+    });
+
     loginBtn.onclick = () => {
       const name = normalize(loginInput.value);
       if (!name) { loginErr.textContent = 'Введите юзернейм'; return; }
-      loginBtn.disabled = true;
-      const attempt = () => {
-        try {
-          socket = io();
-        } catch (e) {
-          loginBtn.disabled = false;
-          loginErr.textContent = 'Сервер недоступен';
-          return;
-        }
-        socket.emit('try-register', name, (res) => {
-          if (res && res.ok) {
-            myName = res.username;
-            localStorage.setItem(lsSelfKey, myName);
-            if (loginAvatarData) {
-              myAvatarEl.src = loginAvatarData;
-              socket.emit('set-avatar', { avatar: loginAvatarData });
-            }
-            enterApp();
-          } else {
-            socket.close();
+      if (loginMode === 'login') {
+        const pass = loginPassword.value;
+        if (!pass) { loginErr.textContent = 'Введите пароль'; return; }
+        loginBtn.disabled = true;
+        const attempt = () => {
+          try {
+            if (!socket) socket = io();
+          } catch (e) {
             loginBtn.disabled = false;
-            loginErr.textContent = 'Этот юзернейм уже занят';
+            loginErr.textContent = 'Сервер недоступен';
+            return;
           }
-        });
-      };
-      attempt();
+          socket.emit('login-account', { username: name, password: pass }, (res) => {
+            if (res && res.ok) {
+              myName = res.username;
+              localStorage.setItem(lsSelfKey, myName);
+              if (loginAvatarData) { myAvatarEl.src = loginAvatarData; socket.emit('set-avatar', { avatar: loginAvatarData }); }
+              enterApp();
+            } else {
+              loginBtn.disabled = false;
+              if (res && res.error === 'online') { loginErr.textContent = 'Этот пользователь уже в сети'; }
+              else { loginErr.textContent = 'НЕПРАВИЛЬНЫЙ ЮЗЕР ИЛИ ПАРОЛЬ'; }
+            }
+          });
+        };
+        attempt();
+      } else {
+        const nme = normalize(loginName.value);
+        const sur = normalize(loginSurname.value);
+        const pass = loginPasswordNew.value;
+        if (!nme) { loginErr.textContent = 'Введите имя'; return; }
+        if (!pass) { loginErr.textContent = 'Введите пароль'; return; }
+        loginBtn.disabled = true;
+        const attempt = () => {
+          try {
+            if (!socket) socket = io();
+          } catch (e) {
+            loginBtn.disabled = false;
+            loginErr.textContent = 'Сервер недоступен';
+            return;
+          }
+          socket.emit('register-account', { username: name, name: nme, surname: sur, password: pass }, (res) => {
+            if (res && res.ok) {
+              myName = res.username;
+              localStorage.setItem(lsSelfKey, myName);
+              if (loginAvatarData) { myAvatarEl.src = loginAvatarData; socket.emit('set-avatar', { avatar: loginAvatarData }); }
+              enterApp();
+            } else {
+              loginBtn.disabled = false;
+              if (res && res.error === 'taken') { setLoginMode('login'); loginErr.textContent = 'Этот юзернейм уже занят — введите пароль'; }
+              else { loginErr.textContent = 'Ошибка регистрации'; }
+            }
+          });
+        };
+        attempt();
+      }
     };
     loginInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') loginBtn.onclick(); });
+    loginPassword.addEventListener('keydown', (e) => { if (e.key === 'Enter') loginBtn.onclick(); });
 
+    // Восстановление сессии: вход по сохранённому имени (без пароля уже нельзя, поэтому переспрашиваем через экран)
     const savedSelf = localStorage.getItem(lsSelfKey);
     if (savedSelf) {
-      // Попытка восстановить сессию: подключаемся и регистрируем сохранённое имя, но имени могло уже не быть
-      try { socket = io(); } catch (e) { socket = null; }
-      if (socket) {
-        socket.emit('try-register', savedSelf, (res) => {
-          if (res && res.ok) {
-            myName = res.username;
-            enterApp();
-          } else {
-            localStorage.removeItem(lsSelfKey);
-            if (socket) socket.close();
-          }
-        });
-      }
+      // Показываем экран входа в режиме логина для сохранённого имени
+      loginInput.value = savedSelf;
+      setLoginMode('login');
     }
 
     // ===== Вкладки Настройки / Запросы =====
