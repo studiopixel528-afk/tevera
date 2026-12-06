@@ -206,6 +206,7 @@
   <script>
     const lsUsersKey = 'tevera-users';
     const lsSelfKey = 'tevera-self';
+    const lsPassKey = 'tevera-pass';
 
     const messages = document.getElementById('messages');
     const input = document.getElementById('input');
@@ -328,6 +329,7 @@
             if (res && res.ok) {
               myName = res.username;
               localStorage.setItem(lsSelfKey, myName);
+              localStorage.setItem(lsPassKey, pass);
               if (loginAvatarData) { myAvatarEl.src = loginAvatarData; socket.emit('set-avatar', { avatar: loginAvatarData }); }
               enterApp();
             } else {
@@ -357,6 +359,7 @@
             if (res && res.ok) {
               myName = res.username;
               localStorage.setItem(lsSelfKey, myName);
+              localStorage.setItem(lsPassKey, pass);
               if (loginAvatarData) { myAvatarEl.src = loginAvatarData; socket.emit('set-avatar', { avatar: loginAvatarData }); }
               enterApp();
             } else {
@@ -372,10 +375,25 @@
     loginInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') loginBtn.onclick(); });
     loginPassword.addEventListener('keydown', (e) => { if (e.key === 'Enter') loginBtn.onclick(); });
 
-    // Восстановление сессии: вход по сохранённому имени (без пароля уже нельзя, поэтому переспрашиваем через экран)
+    // Восстановление сессии: авто-вход по сохранённому имени и паролю
     const savedSelf = localStorage.getItem(lsSelfKey);
-    if (savedSelf) {
-      // Показываем экран входа в режиме логина для сохранённого имени
+    const savedPass = localStorage.getItem(lsPassKey);
+    if (savedSelf && savedPass) {
+      loginBtn.disabled = true;
+      loginErr.textContent = '';
+      try { if (!socket) socket = io(); } catch (e) { loginBtn.disabled = false; }
+      socket.emit('login-account', { username: savedSelf, password: savedPass }, (res) => {
+        if (res && res.ok) {
+          myName = res.username;
+          enterApp();
+        } else {
+          loginBtn.disabled = false;
+          // Не удалось авто-войти — показываем экран логина с подставленным именем
+          loginInput.value = savedSelf;
+          setLoginMode('login');
+        }
+      });
+    } else if (savedSelf) {
       loginInput.value = savedSelf;
       setLoginMode('login');
     }
