@@ -58,7 +58,10 @@
     .msg-sender { font-size:11px; opacity:0.7; margin-bottom:2px; }
 
     .del-btn { display:none; border:none; cursor:pointer; padding:4px 10px; background:#e74c3c; color:#fff; border-radius:6px; font-size:12px; margin-top:2px; }
-    .msg-wrap.selected .del-btn { display:inline-block; }
+    .msg-wrap.selected .del-btn, .msg-wrap.swiped .del-btn { display:inline-block; }
+
+    /* Показ кнопок действий у сообщения при свайпе влево на телефоне */
+    .msg-wrap.swiped { background:rgba(0,0,0,0.04); border-radius:8px; }
 
     .play-btn { border:none; cursor:pointer; padding:6px 12px; border-radius:6px; font-size:13px; background:var(--msg); color:var(--text); border:1px solid var(--border); }
 
@@ -920,14 +923,38 @@
       messages.appendChild(wrap); messages.scrollTop = messages.scrollHeight;
     }
     let pressTimer = null;
+    let touchStartX = null, touchStartY = null;
+    function addSwipe(wrap) {
+      wrap.addEventListener('touchstart', (e) => { touchStartX = e.touches[0].clientX; touchStartY = e.touches[0].clientY; }, { passive: true });
+      wrap.addEventListener('touchmove', (e) => {
+        if (touchStartX === null) return;
+        const dx = e.touches[0].clientX - touchStartX;
+        const dy = e.touches[0].clientY - touchStartY;
+        if (Math.abs(dy) > Math.abs(dx)) return; // вертикальный скролл игнорируем
+        if (dx < -30) { wrap.classList.add('swiped'); document.querySelectorAll('.msg-wrap.swiped').forEach((w) => { if (w !== wrap) w.classList.remove('swiped'); }); }
+        else if (dx > 30) { wrap.classList.remove('swiped'); }
+      }, { passive: true });
+      wrap.addEventListener('touchend', () => { touchStartX = null; touchStartY = null; });
+    }
     function attachHoldToDelete(wrap) {
       wrap.addEventListener('mousedown', (e) => { if (e.button !== 0) return; clearTimeout(pressTimer); pressTimer = setTimeout(() => wrap.classList.add('selected'), 600); });
       wrap.addEventListener('mouseup', () => clearTimeout(pressTimer));
       wrap.addEventListener('mouseleave', () => clearTimeout(pressTimer));
+      addSwipe(wrap);
     }
     messages.addEventListener('mousedown', (e) => {
       if (!e.target.closest('.msg-wrap') && e.button === 0) { clearTimeout(pressTimer); document.querySelectorAll('.msg-wrap.selected').forEach((w) => w.classList.remove('selected')); }
     });
+    messages.addEventListener('touchstart', (e) => {
+      const msg = e.target.closest('.msg-wrap');
+      if (!msg) { document.querySelectorAll('.msg-wrap.swiped').forEach((w) => w.classList.remove('swiped')); return; }
+      // Тап без свайпа по другому сообщению закрывает текущее
+      clearTimeout(window.__tapTimer);
+      const tg = msg;
+      window.__tapTimer = setTimeout(() => {
+        document.querySelectorAll('.msg-wrap.swiped').forEach((w) => { if (w !== tg) w.classList.remove('swiped'); });
+      }, 250);
+    }, { passive: true });
 
     function showReplyBar() {
       if (!pendingReply) return;
