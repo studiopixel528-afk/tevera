@@ -1092,7 +1092,7 @@
         return (u.toLowerCase().includes(q) || phoneMatch) && u.toLowerCase() !== myName.toLowerCase();
       });
       if (hits.length === 0) { const none = document.createElement('div'); none.textContent = 'Никого не найдено'; none.style.cssText = 'color:#e74c3c;font-size:12px;'; searchResults.appendChild(none); }
-      else { hits.forEach((u) => { const hit = document.createElement('div'); hit.className = 'user-hit'; hit.textContent = '@' + u + (userPhones[u.toLowerCase()] ? '  ' + userPhones[u.toLowerCase()] : ''); hit.onclick = () => { createChat(u, 'group'); userSearch.value = ''; searchResults.style.display = 'none'; searchResults.innerHTML = ''; }; searchResults.appendChild(hit); }); }
+      else { hits.forEach((u) => { const hit = document.createElement('div'); hit.className = 'user-hit'; hit.textContent = '@' + u + (userPhones[u.toLowerCase()] ? '  ' + userPhones[u.toLowerCase()] : ''); hit.onclick = () => { const existing = chats.find((c) => peerName(c).toLowerCase() === u.toLowerCase()); if (existing) { openChat(existing); alert('Похоже, у вас уже есть чат с этим пользователем'); } else { createChat(u, 'group'); } userSearch.value = ''; searchResults.style.display = 'none'; searchResults.innerHTML = ''; }; searchResults.appendChild(hit); }); }
       searchResults.style.display = 'block';
     });
 
