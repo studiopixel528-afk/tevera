@@ -264,6 +264,8 @@
     function saveUsers() { localStorage.setItem(lsUsersKey, JSON.stringify(allUsers)); }
     function normalize(u) { return (u || '').trim().replace(/^@/, '').replace(/\s+/g, ' '); }
     function peerName(chat) { return (chat.name || '').replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F000}-\u{1F02F}]+ ?/u, '').trim(); }
+    // Реальная серверная группа/канал имеет id вида g...; личные чаты имеют local_...
+    function isRealServerGroup(chat) { return !!(chat && /^g/.test(chat.id || '')); }
 
     function enterApp() {
       loginScreen.style.display = 'none';
@@ -499,8 +501,7 @@
       if (!socket) {
         try { socket = io(); } catch (e) { return; }
       }
-      socket.emit('register', myName);
-      if (socket._hooked) return;
+      if (socket._hooked) { socket.emit('register', myName); return; }
       socket._hooked = true;
       socket.on('message', (data) => {
         const wasExisting = chats.some((c) => peerName(c).toLowerCase() === String(data.from).toLowerCase());
@@ -651,6 +652,9 @@
         }
         if (target === currentChat) renderMessages();
       });
+      // Регистрируем имя ПОСЛЕ навешивания всех обработчиков,
+      // чтобы не пропустить события history-delivery / requests-delivery
+      socket.emit('register', myName);
     }
 
     let pc = null, localStream = null, inCall = false, caller = false, currentPeer = '', callTimer = null, pendingAnswer = null;
@@ -768,8 +772,8 @@
           const trimmed = newTxt.trim();
           if (!trimmed) return;
           d.textContent = trimmed;
-          const peer = currentChat && (currentChat.type === 'group' || currentChat.type === 'channel') ? null : peerName(currentChat);
-          if (socket && peer && !(currentChat.type === 'group' || currentChat.type === 'channel')) socket.emit('edit-message', { to: peer, from: myName, text: trimmed });
+          const peer = currentChat && isRealServerGroup(currentChat) ? null : peerName(currentChat);
+          if (socket && peer && !isRealServerGroup(currentChat)) socket.emit('edit-message', { to: peer, from: myName, text: trimmed });
           const lastOwn = [...currentChat.messages].reverse().find((m) => m.own && m.type === 'text' && m.text === text);
           if (lastOwn) lastOwn.text = trimmed;
         };
@@ -842,7 +846,7 @@
     function sendMsg() {
       const t = input.value.trim();
       if (!t || !currentChat) return;
-      const isGroup = currentChat.type === 'group' || currentChat.type === 'channel';
+      const isGroup = isRealServerGroup(currentChat);
       const replyPayload = pendingReply ? { reply: pendingReply.text || '', replyTo: pendingReply.sender || '' } : {};
       if (isGroup) {
         if (socket) socket.emit('group-message', Object.assign({ groupId: currentChat.id, from: myName, text: t }, replyPayload));
@@ -861,7 +865,7 @@
     function sendAll() {
       if (!currentChat) return;
       if (recordedBlob) {
-        const isGroup = currentChat.type === 'group' || currentChat.type === 'channel';
+        const isGroup = isRealServerGroup(currentChat);
         const url = URL.createObjectURL(recordedBlob);
         appendAudio(url, true, myName);
         if (currentChat) currentChat.messages.push({ type: 'audio', url: url, own: true, sender: myName });
@@ -900,7 +904,7 @@
     fileInput.addEventListener('change', () => {
       const f = fileInput.files && fileInput.files[0];
       if (!f || !currentChat) { fileInput.value = ''; return; }
-      const isGroup = currentChat.type === 'group' || currentChat.type === 'channel';
+      const isGroup = isRealServerGroup(currentChat);
       f.arrayBuffer().then((buf) => {
         const payload = { from: myName, fileName: f.name, fileMime: f.type || 'application/octet-stream', file: buf };
         const peer = isGroup ? null : peerName(currentChat);
@@ -914,7 +918,7 @@
     });
     input.addEventListener('input', () => {
       if (!socket || !currentChat || !input.value.trim()) return;
-      if (currentChat.type === 'group' || currentChat.type === 'channel') return;
+      if (isRealServerGroup(currentChat)) return;
       const peer = peerName(currentChat);
       if (!peer) return;
       socket.emit('typing', { to: peer, from: myName });
