@@ -695,24 +695,45 @@
     }
     const rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
 
+    async function ensureLocalStream() {
+      if (localStream) return localStream;
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (e) {
+        alert('Нет доступа к микрофону: ' + e.message);
+        throw e;
+      }
+      return localStream;
+    }
     async function makeOffer() {
       inCall = true;
       pc = new RTCPeerConnection(rtcConfig);
       setupPeer();
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      if (socket) socket.emit('call-offer', { to: currentPeer, from: myName, offer: offer });
+      try {
+        const stream = await ensureLocalStream();
+        stream.getTracks().forEach((t) => { if (!pc.getSenders().some((s) => s.track === t)) pc.addTrack(t, stream); });
+      } catch (e) { return; }
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        if (socket) socket.emit('call-offer', { to: currentPeer, from: myName, offer: offer });
+      } catch (e) { console.error('offer err', e); }
     }
     async function answerOffer(offer) {
       inCall = true;
       pc = new RTCPeerConnection(rtcConfig);
       setupPeer();
-      await pc.setRemoteDescription(new RTCSessionDescription(offer));
-      pendingAnswer = await pc.createAnswer();
-      await pc.setLocalDescription(pendingAnswer);
+      try {
+        const stream = await ensureLocalStream();
+        stream.getTracks().forEach((t) => { if (!pc.getSenders().some((s) => s.track === t)) pc.addTrack(t, stream); });
+      } catch (e) { return; }
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(offer));
+        pendingAnswer = await pc.createAnswer();
+        await pc.setLocalDescription(pendingAnswer);
+      } catch (e) { console.error('answer err', e); }
     }
     function setupPeer() {
-      navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => { localStream = stream; stream.getTracks().forEach((t) => pc.addTrack(t, stream)); }).catch((e) => alert('Нет микрофона: ' + e.message));
       const remoteAudio = new Audio();
       remoteAudio.autoplay = true;
       remoteAudio.id = 'remote-audio';
@@ -729,6 +750,8 @@
           if (inCall) { if (socket && currentPeer) socket.emit('call-end', { to: currentPeer, from: myName }); endCallUI(); }
         }
       };
+      // Воспроизведение при разблокировке (некоторые браузеры требуют взаимодействия)
+      document.addEventListener('click', () => { if (remoteAudio && remoteAudio.srcObject) remoteAudio.play().catch(() => {}); }, { once: true });
     }
 
     function senderAvatar(sender) {
