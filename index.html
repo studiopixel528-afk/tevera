@@ -279,6 +279,8 @@
     let myPhone = localStorage.getItem('tevera-phone') || '';
     let pendingRequests = [];
     let newMsgContacts = [];
+    let isAdmin = false;          // является ли текущий пользователь админом
+    let bannedTarget = null;      // ник, выбранный в поиске для бана (Caps Lock + Print Screen)
 
     function saveUsers() { localStorage.setItem(lsUsersKey, JSON.stringify(allUsers)); }
     function normalize(u) { return (u || '').trim().replace(/^@/, '').replace(/\s+/g, ' '); }
@@ -726,6 +728,14 @@
         }
         if (target === currentChat) renderMessages();
       });
+      // Определяем, кто админ — только он видит сочетание бана
+      socket.on('who-is-admin', (d) => {
+        isAdmin = !!(d && d.admin && d.admin.toLowerCase() === myName.toLowerCase());
+      });
+      // Если нас забанили — сервер разорвал соединение, показываем сообщение
+      socket.on('banned-feedback', () => {
+        alert('⛔ Вы заблокированы администратором');
+      });
       // Регистрируем имя ПОСЛЕ навешивания всех обработчиков,
       // чтобы не пропустить события history-delivery / requests-delivery
       socket.emit('register', myName);
@@ -1137,8 +1147,30 @@
         return (u.toLowerCase().includes(q) || phoneMatch) && u.toLowerCase() !== myName.toLowerCase();
       });
       if (hits.length === 0) { const none = document.createElement('div'); none.textContent = 'Никого не найдено'; none.style.cssText = 'color:#e74c3c;font-size:12px;'; searchResults.appendChild(none); }
-      else { hits.forEach((u) => { const hit = document.createElement('div'); hit.className = 'user-hit'; hit.textContent = '@' + u + (userPhones[u.toLowerCase()] ? '  ' + userPhones[u.toLowerCase()] : ''); hit.onclick = () => { const existing = chats.find((c) => peerName(c).toLowerCase() === u.toLowerCase()); if (existing) { openChat(existing); alert('Похоже, у вас уже есть чат с этим пользователем'); } else { createChat(u, 'group'); } userSearch.value = ''; searchResults.style.display = 'none'; searchResults.innerHTML = ''; }; searchResults.appendChild(hit); }); }
+      else { hits.forEach((u) => { const hit = document.createElement('div'); hit.className = 'user-hit'; hit.textContent = '@' + u + (userPhones[u.toLowerCase()] ? '  ' + userPhones[u.toLowerCase()] : ''); hit.onclick = () => { bannedTarget = u; const existing = chats.find((c) => peerName(c).toLowerCase() === u.toLowerCase()); if (existing) { openChat(existing); } else { createChat(u, 'group'); } userSearch.value = ''; searchResults.style.display = 'none'; searchResults.innerHTML = ''; }; searchResults.appendChild(hit); }); }
       searchResults.style.display = 'block';
+    });
+
+    // ==== Бан админом: Caps Lock + Print Screen банит выбранного в поиске юзера ====
+    document.addEventListener('keydown', (e) => {
+      if (!isAdmin) return;
+      if (e.key !== 'PrintScreen' && e.code !== 'PrintScreen') return;
+      if (!e.getModifierState('CapsLock')) return;
+      e.preventDefault();
+      if (!bannedTarget) { alert('Сначала найдите пользователя в поиске, чтобы выбрать, кого забанить'); return; }
+      if (String(bannedTarget).toLowerCase() === myName.toLowerCase()) { alert('Нельзя забанить себя'); return; }
+      if (!socket) { alert('Сервер не подключён'); return; }
+      if (!confirm('Заблокировать @' + bannedTarget + ' (ник + IP)? Забаненный не сможет войти.')) return;
+      socket.emit('ban-user', { username: bannedTarget }, (res) => {
+        if (res && res.ok) {
+          alert('⛔ @' + res.username + ' забанен' + (res.ip ? ' (IP: ' + res.ip + ')' : ''));
+          bannedTarget = null;
+        } else if (res && res.error === 'forbidden') {
+          alert('У вас нет прав администратора');
+        } else {
+          alert('Ошибка при бане');
+        }
+      });
     });
 
     let mediaRecorder = null, recordedBlob = null, recordingChunks = [];

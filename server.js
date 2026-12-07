@@ -87,14 +87,34 @@ function saveAccounts() { try { fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(a
 function hashPass(p) { return crypto.createHash('sha256').update(String(p || '')).digest('hex'); }
 accounts = loadAccounts();
 
+// ==== BAN system: ник + IP, банить может только админ ====
+const BANNED_FILE = path.join(__dirname, 'banned.json');
+function loadBanned() {
+  try { const d = JSON.parse(fs.readFileSync(BANNED_FILE, 'utf8')); return { ip: d.ip || [], users: d.users || [] }; }
+  catch (e) { return { ip: [], users: [] }; }
+}
+let banned = loadBanned();
+function saveBanned() { try { fs.writeFileSync(BANNED_FILE, JSON.stringify({ ip: banned.ip, users: banned.users })); } catch (e) {} }
+function getIP(socket) {
+  const fwd = String((socket.handshake.headers && socket.handshake.headers['x-forwarded-for']) || '').split(',')[0].trim();
+  return fwd || (socket.handshake.address || '');
+}
+const ADMIN = String(process.env.ADMIN_USER || 'admin').toLowerCase();
+let userIP = {}; // ник -> IP, чтобы знать IP при бане
+
 function sendTo(username, event, data) {
   const id = online[(username || '').toLowerCase()];
   if (id) io.to(id).emit(event, data);
 }
+function emitSelf(socket) { socket.emit('who-is-admin', { admin: ADMIN }); }
 
 io.on('connection', (socket) => {
   // Регистрация нового аккаунта: юзернейм, имя, фамилия, пароль
   socket.on('register-account', (data, callback) => {
+    const ip = getIP(socket);
+    if (banned.ip.includes(ip) || banned.users.includes(String(data.username || '').toLowerCase())) {
+      if (callback) callback({ ok: false, error: 'banned' }); return;
+    }
     const username = String(data.username || '').trim().replace(/^@/, '').replace(/\s+/g, ' ');
     const name = String(data.name || '').trim();
     const surname = String(data.surname || '').trim();
@@ -109,15 +129,22 @@ io.on('connection', (socket) => {
     // Вход сразу после регистрации
     online[lower] = socket.id;
     socket.username = lower;
+    userIP[lower] = ip;
     socket.emit('my-avatar', avatars[lower] || null);
     socket.emit('groups-list', groupFor(lower));
     io.emit('user-list', { users: registeredUsers, avatars: avatars, phones: phones });
     if (callback) callback({ ok: true, username: username, name: name, surname: surname });
+    emitSelf(socket);
     console.log('Зарегистрирован:', username);
   });
 
   // Вход существующего пользователя: юзернейм + пароль
   socket.on('login-account', (data, callback) => {
+    const ip = getIP(socket);
+    const lowerTmp = String(data.username || '').trim().replace(/^@/, '').replace(/\s+/g, ' ').toLowerCase();
+    if (banned.ip.includes(ip) || banned.users.includes(lowerTmp)) {
+      if (callback) callback({ ok: false, error: 'banned' }); return;
+    }
     const username = String(data.username || '').trim().replace(/^@/, '').replace(/\s+/g, ' ');
     const password = String(data.password || '');
     if (!username || !password) { if (callback) callback({ ok: false, error: 'empty' }); return; }
@@ -130,10 +157,12 @@ io.on('connection', (socket) => {
     }
     online[lower] = socket.id;
     socket.username = lower;
+    userIP[lower] = ip;
     socket.emit('my-avatar', avatars[lower] || null);
     socket.emit('groups-list', groupFor(lower));
     io.emit('user-list', { users: registeredUsers, avatars: avatars, phones: phones });
     if (callback) callback({ ok: true, username: acc.username, name: acc.name, surname: acc.surname });
+    emitSelf(socket);
     console.log('Вошел:', username);
   });
   // РџСЂРѕРІРµСЂРєР° СѓРЅРёРєР°Р»СЊРЅРѕСЃС‚Рё СЋР·РµСЂРЅРµР№РјР° РїСЂРё РІС…РѕРґРµ
@@ -145,7 +174,12 @@ io.on('connection', (socket) => {
     if (acc) { if (callback) callback({ taken: true }); }
     else { if (callback) callback({ taken: false }); }
   });
-  socket.on('try-register', (usernameRaw, callback) => {
+socket.on('try-register', (usernameRaw, callback) => {
+    const ip = getIP(socket);
+    const lowerT = String(usernameRaw || '').trim().replace(/^@/, '').replace(/\s+/g, ' ').toLowerCase();
+    if (banned.ip.includes(ip) || banned.users.includes(lowerT)) {
+      if (callback) callback({ ok: false, error: 'banned' }); return;
+    }
     const username = (usernameRaw || '').trim().replace(/^@/, '').replace(/\s+/g, ' ');
     if (!username) { if (callback) callback({ ok: false, error: 'empty' }); return; }
     const lower = username.toLowerCase();
@@ -156,8 +190,10 @@ io.on('connection', (socket) => {
       registeredUsers.push(username);
       saveAllUsers();
     }
-    online[lower] = socket.id;
+online[lower] = socket.id;
     socket.username = lower;
+    userIP[lower] = ip;
+    socket.emit('who-is-admin', { admin: ADMIN });
     if (callback) callback({ ok: true, username: username });
     socket.emit('my-avatar', avatars[lower] || null);
     socket.emit('groups-list', groupFor(lower));
@@ -167,9 +203,17 @@ io.on('connection', (socket) => {
 
 socket.on('register', (username) => {
     const key = (username || '').toLowerCase();
+    const ip = getIP(socket);
+    if (banned.ip.includes(ip) || banned.users.includes(key)) {
+      socket.emit('banned-feedback', { error: 'banned' });
+      socket.disconnect(true);
+      return;
+    }
     if (socket.username) delete online[socket.username];
     online[key] = socket.id;
     socket.username = key;
+    userIP[key] = ip;
+    socket.emit('who-is-admin', { admin: ADMIN });
     socket.emit('my-avatar', avatars[key] || null);
     socket.emit('groups-list', groupFor(key));
     io.emit('user-list', { users: registeredUsers, avatars: avatars, phones: phones });
@@ -295,6 +339,37 @@ socket.on('message', (data) => {
   // Редактирование сообщения
   socket.on('edit-message', (data) => {
     sendTo(data.to, 'edit-message', { from: data.from, text: String(data.text || '') });
+  });
+
+  // ==== Бан по ник+IP (только админ) ====
+  socket.on('ban-user', (data, callback) => {
+    const admin = (socket.username || '').toLowerCase();
+    if (admin !== ADMIN) { if (callback) callback({ ok: false, error: 'forbidden' }); return; }
+    const target = String(data.username || '').toLowerCase();
+    if (!target || target === ADMIN) { if (callback) callback({ ok: false, error: 'bad' }); return; }
+    if (!banned.users.includes(target)) banned.users.push(target);
+    const ip = userIP[target] || '';
+    if (ip && !banned.ip.includes(ip)) banned.ip.push(ip);
+    saveBanned();
+    // Разлогиниваем забаненного, если онлайн
+    const victimSid = online[target];
+    if (victimSid) {
+      const victim = io.sockets.sockets.get(victimSid);
+      if (victim) { victim.emit('banned-feedback', { error: 'banned', admin: admin }); victim.disconnect(true); }
+    }
+    delete online[target];
+    console.log('Забанен:', target, 'IP:', ip);
+    if (callback) callback({ ok: true, username: target, ip: ip });
+  });
+
+  // Просмотр списка банов (только админ)
+  socket.on('unban-user', (data, callback) => {
+    const admin = (socket.username || '').toLowerCase();
+    if (admin !== ADMIN) { if (callback) callback({ ok: false, error: 'forbidden' }); return; }
+    const target = String(data.username || '').toLowerCase();
+    banned.users = banned.users.filter((u) => u !== target);
+    saveBanned();
+    if (callback) callback({ ok: true });
   });
 
   // РЎРѕРѕР±С‰РµРЅРёРµ РІ РіСЂСѓРїРїСѓ/РєР°РЅР°Р» вЂ” СЂР°СЃСЃС‹Р»Р°РµС‚СЃСЏ РІСЃРµРј СѓС‡Р°СЃС‚РЅРёРєР°Рј
